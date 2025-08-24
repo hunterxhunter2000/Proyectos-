@@ -1,0 +1,974 @@
+%%writefile diabetes_ml_app.py
+import streamlit as st
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import plotly.express as px
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+import warnings
+warnings.filterwarnings('ignore')
+
+# ML Libraries
+from sklearn.model_selection import train_test_split, cross_val_score, GridSearchCV
+from sklearn.preprocessing import StandardScaler
+from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
+from sklearn.svm import SVC
+from sklearn.linear_model import LogisticRegression
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.naive_bayes import GaussianNB
+from sklearn.metrics import (accuracy_score, precision_score, recall_score, f1_score,
+                           roc_auc_score, roc_curve, confusion_matrix, classification_report,
+                           matthews_corrcoef)
+from scipy import stats
+import io
+import base64
+from reportlab.lib.pagesizes import letter, A4
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, Table, TableStyle
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import inch
+from reportlab.lib import colors
+import tempfile
+import os
+
+# Configuración de la página
+st.set_page_config(
+    page_title="Diagnóstico de Diabetes con ML",
+    page_icon="🩺",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# Estilos CSS para móvil
+st.markdown("""
+<style>
+    .main > div {
+        padding-top: 2rem;
+    }
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 8px;
+    }
+    .stTabs [data-baseweb="tab"] {
+        height: 50px;
+        padding-left: 20px;
+        padding-right: 20px;
+    }
+    @media (max-width: 768px) {
+        .stTabs [data-baseweb="tab"] {
+            font-size: 14px;
+            padding-left: 10px;
+            padding-right: 10px;
+        }
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# Traducciones
+translations = {
+    'es': {
+        'page_title': "🩺 Diagnóstico de Diabetes con Machine Learning",
+        'page_subtitle': "*Diagnóstico de Diabetes en Mujeres Mayores a 21 años*",
+        'sidebar_title': "⚙️ Configuración",
+        'language_select': "🌍 Idioma",
+        'load_data': "Cargando dataset de diabetes...",
+        'data_loaded': "Dataset cargado: {} muestras, {} características",
+        'test_size': "Tamaño del conjunto de prueba",
+        'random_state': "Semilla aleatoria",
+        'tabs': ["📊 EDA", "🤖 Modelos ML", "📈 Resultados", "🔍 Validación", "📄 Reporte"],
+    },
+    'en': {
+        'page_title': "🩺 Diabetes Diagnosis with Machine Learning",
+        'page_subtitle': "Complete ML application optimized for mobile devices",
+        'sidebar_title': "⚙️ Settings",
+        'language_select': "🌍 Language",
+        'load_data': "Loading diabetes dataset...",
+        'data_loaded': "Dataset loaded: {} samples, {} features",
+        'test_size': "Test set size",
+        'random_state': "Random seed",
+        'tabs': ["📊 EDA", "🤖 ML Models", "📈 Results", "🔍 Validation", "📄 Report"],
+    }
+}
+
+# Función para cargar datos de diabetes (Pima Indians Diabetes)
+@st.cache_data
+def load_diabetes_data(language='es'):
+    """Carga el dataset de diabetes de Pima Indians"""
+    # Diccionario de traducción de columnas
+    column_translations = {
+        'es': {
+            'Pregnancies': 'Embarazos',
+            'Glucose': 'Glucosa',
+            'BloodPressure': 'Presión Arterial',
+            'SkinThickness': 'Espesor Piel',
+            'Insulin': 'Insulina',
+            'BMI': 'IMC',
+            'DiabetesPedigreeFunction': 'Historial Familiar',
+            'Age': 'Edad',
+            'Outcome': 'Resultado'
+        },
+        'en': {
+            'Pregnancies': 'Pregnancies',
+            'Glucose': 'Glucose',
+            'BloodPressure': 'Blood Pressure',
+            'SkinThickness': 'Skin Thickness',
+            'Insulin': 'Insulin',
+            'BMI': 'BMI',
+            'DiabetesPedigreeFunction': 'Diabetes Pedigree',
+            'Age': 'Age',
+            'Outcome': 'Outcome'
+        }
+    }
+    
+    url = "https://raw.githubusercontent.com/jbrownlee/Datasets/master/pima-indians-diabetes.csv"
+    columns_en = ['Pregnancies', 'Glucose', 'BloodPressure', 'SkinThickness',
+                 'Insulin', 'BMI', 'DiabetesPedigreeFunction', 'Age', 'Outcome']
+    
+    try:
+        data = pd.read_csv(url, names=columns_en)
+        
+        # Traducir columnas según el idioma seleccionado
+        if language in column_translations:
+            data = data.rename(columns=column_translations[language])
+        
+        return data
+    except:
+        # Datos de ejemplo si no se puede cargar
+        np.random.seed(42)
+        n_samples = 768
+        data = pd.DataFrame({
+            'Pregnancies': np.random.poisson(3, n_samples),
+            'Glucose': np.random.normal(120, 30, n_samples),
+            'BloodPressure': np.random.normal(70, 12, n_samples),
+            'SkinThickness': np.random.normal(20, 15, n_samples),
+            'Insulin': np.random.normal(80, 115, n_samples),
+            'BMI': np.random.normal(32, 7, n_samples),
+            'DiabetesPedigreeFunction': np.random.beta(0.5, 2, n_samples),
+            'Age': np.random.randint(21, 81, n_samples),
+            'Outcome': np.random.binomial(1, 0.35, n_samples)
+        })
+        
+        # Traducir columnas para datos sintéticos también
+        if language in column_translations:
+            data = data.rename(columns=column_translations[language])
+        
+        return data
+
+# Función EDA
+def perform_eda(df, language='es'):
+    """Realiza análisis exploratorio de datos"""
+    # Textos traducidos
+    eda_texts = {
+        'es': {
+            'title': "📊 Análisis Exploratorio de Datos (EDA)",
+            'samples': "Muestras",
+            'features': "Características",
+            'diabetic': "Diabéticos",
+            'non_diabetic': "No Diabéticos",
+            'stats': "📈 Estadísticas Descriptivas",
+            'target_dist': "Distribución de Diagnóstico de Diabetes",
+            'corr_matrix': "🔗 Matriz de Correlación",
+            'class_dist': "📊 Distribuciones por Clase"
+        },
+        'en': {
+            'title': "📊 Exploratory Data Analysis (EDA)",
+            'samples': "Samples",
+            'features': "Features",
+            'diabetic': "Diabetic",
+            'non_diabetic': "Non-Diabetic",
+            'stats': "📈 Descriptive Statistics",
+            'target_dist': "Diabetes Diagnosis Distribution",
+            'corr_matrix': "🔗 Correlation Matrix",
+            'class_dist': "📊 Class Distributions"
+        }
+    }
+    
+    texts = eda_texts.get(language, eda_texts['es'])
+    outcome_col = 'Resultado' if language == 'es' else 'Outcome'
+    
+    st.subheader(texts['title'])
+
+    # Información básica
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        st.metric(texts['samples'], df.shape[0])
+    with col2:
+        st.metric(texts['features'], df.shape[1]-1)
+    with col3:
+        st.metric(texts['diabetic'], df[outcome_col].sum())
+    with col4:
+        st.metric(texts['non_diabetic'], len(df) - df[outcome_col].sum())
+
+    # Estadísticas descriptivas
+    st.subheader(texts['stats'])
+    st.dataframe(df.describe())
+
+    # Distribución de la variable objetivo
+    outcome_labels = {0: texts['non_diabetic'], 1: texts['diabetic']}
+    fig_target = px.pie(df, names=outcome_col, title=texts['target_dist'],
+                       labels=outcome_labels)
+    st.plotly_chart(fig_target, use_container_width=True)
+
+    # Matriz de correlación
+    st.subheader(texts['corr_matrix'])
+    corr_matrix = df.corr()
+    fig_corr = px.imshow(corr_matrix, text_auto=True, aspect="auto",
+                        title=texts['corr_matrix'])
+    st.plotly_chart(fig_corr, use_container_width=True)
+
+    # Distribuciones por clase
+    st.subheader(texts['class_dist'])
+    numeric_cols = df.select_dtypes(include=[np.number]).columns
+    if outcome_col in numeric_cols:
+        numeric_cols = numeric_cols.drop(outcome_col)
+
+    for i in range(0, len(numeric_cols), 2):
+        cols = st.columns(2)
+        for j, col in enumerate(cols):
+            if i + j < len(numeric_cols):
+                feature = numeric_cols[i + j]
+                fig = px.histogram(df, x=feature, color=outcome_col,
+                                 marginal="box", nbins=30,
+                                 title=f'Distribución de {feature}' if language == 'es' else f'Distribution of {feature}')
+                col.plotly_chart(fig, use_container_width=True)
+
+    return df.describe(), corr_matrix
+
+# Función para entrenar modelos
+def train_models(X_train, X_test, y_train, y_test, language='es'):
+    """Entrena múltiples modelos de ML"""
+    # Textos traducidos
+    train_texts = {
+        'es': {
+            'training': "Entrenando {}...",
+            'complete': "¡Entrenamiento completado!",
+            'models': {
+                'Logistic Regression': 'Regresión Logística',
+                'Random Forest': 'Bosque Aleatorio',
+                'Gradient Boosting': 'Gradient Boosting',
+                'SVM': 'Máquina de Vectores Soporte',
+                'KNN': 'K-Vecinos Más Cercanos',
+                'Decision Tree': 'Árbol de Decisión',
+                'Naive Bayes': 'Naive Bayes'
+            }
+        },
+        'en': {
+            'training': "Training {}...",
+            'complete': "Training completed!",
+            'models': {
+                'Logistic Regression': 'Logistic Regression',
+                'Random Forest': 'Random Forest',
+                'Gradient Boosting': 'Gradient Boosting',
+                'SVM': 'Support Vector Machine',
+                'KNN': 'K-Nearest Neighbors',
+                'Decision Tree': 'Decision Tree',
+                'Naive Bayes': 'Naive Bayes'
+            }
+        }
+    }
+    
+    texts = train_texts.get(language, train_texts['es'])
+
+    # Definir modelos
+    models = {
+        'Logistic Regression': LogisticRegression(random_state=42, max_iter=1000),
+        'Random Forest': RandomForestClassifier(random_state=42),
+        'Gradient Boosting': GradientBoostingClassifier(random_state=42),
+        'SVM': SVC(random_state=42, probability=True),
+        'KNN': KNeighborsClassifier(),
+        'Decision Tree': DecisionTreeClassifier(random_state=42),
+        'Naive Bayes': GaussianNB()
+    }
+
+    # Hiperparámetros para optimización
+    param_grids = {
+        'Logistic Regression': {'C': [0.1, 1, 10]},
+        'Random Forest': {'n_estimators': [50, 100], 'max_depth': [3, 5, None]},
+        'Gradient Boosting': {'n_estimators': [50, 100], 'learning_rate': [0.1, 0.2]},
+        'SVM': {'C': [0.1, 1], 'kernel': ['rbf', 'linear']},
+        'KNN': {'n_neighbors': [3, 5, 7]},
+        'Decision Tree': {'max_depth': [3, 5, 7]},
+        'Naive Bayes': {}
+    }
+
+    results = {}
+    best_models = {}
+
+    progress_bar = st.progress(0)
+    status_text = st.empty()
+
+    for i, (name, model) in enumerate(models.items()):
+        # Usar nombre traducido si está disponible
+        display_name = texts['models'].get(name, name)
+        status_text.text(texts['training'].format(display_name))
+
+        if param_grids[name]:
+            # Optimización de hiperparámetros
+            grid_search = GridSearchCV(model, param_grids[name],
+                                     cv=5, scoring='roc_auc', n_jobs=-1)
+            grid_search.fit(X_train, y_train)
+            best_model = grid_search.best_estimator_
+            best_params = grid_search.best_params_
+        else:
+            best_model = model
+            best_model.fit(X_train, y_train)
+            best_params = {}
+
+        # Predicciones
+        y_pred = best_model.predict(X_test)
+        y_prob = best_model.predict_proba(X_test)[:, 1] if hasattr(best_model, 'predict_proba') else None
+
+        # Métricas
+        metrics = {
+            'accuracy': accuracy_score(y_test, y_pred),
+            'precision': precision_score(y_test, y_pred),
+            'recall': recall_score(y_test, y_pred),
+            'f1': f1_score(y_test, y_pred),
+            'auc': roc_auc_score(y_test, y_prob) if y_prob is not None else 0,
+            'mcc': matthews_corrcoef(y_test, y_pred),
+            'best_params': best_params,
+            'display_name': display_name  # Guardar nombre para mostrar
+        }
+
+        # Validación cruzada
+        cv_scores = cross_val_score(best_model, X_train, y_train, cv=5, scoring='roc_auc')
+        metrics['cv_mean'] = cv_scores.mean()
+        metrics['cv_std'] = cv_scores.std()
+
+        results[name] = metrics
+        best_models[name] = best_model
+
+        progress_bar.progress((i + 1) / len(models))
+
+    status_text.text(texts['complete'])
+    return results, best_models
+
+# Función para generar matriz de confusión
+def plot_confusion_matrix(y_true, y_pred, title, language='es'):
+    """Genera matriz de confusión"""
+    cm = confusion_matrix(y_true, y_pred)
+    
+    # Textos traducidos
+    labels = {
+        'es': ['No Diabético', 'Diabético'],
+        'en': ['Non-Diabetic', 'Diabetic']
+    }
+    text_labels = labels.get(language, labels['es'])
+    
+    fig = go.Figure(data=go.Heatmap(
+        z=cm,
+        x=text_labels,
+        y=text_labels,
+        text=cm,
+        texttemplate="%{text}",
+        textfont={"size": 20},
+        colorscale='Blues'
+    ))
+
+    # Títulos traducidos
+    titles = {
+        'es': {'title': f'Matriz de Confusión - {title}',
+               'xaxis': 'Predicción',
+               'yaxis': 'Realidad'},
+        'en': {'title': f'Confusion Matrix - {title}',
+               'xaxis': 'Prediction',
+               'yaxis': 'Actual'}
+    }
+    text_titles = titles.get(language, titles['es'])
+
+    fig.update_layout(
+        title=text_titles['title'],
+        xaxis_title=text_titles['xaxis'],
+        yaxis_title=text_titles['yaxis']
+    )
+
+    return fig
+
+# Función para curva ROC
+def plot_roc_curve(models, X_test, y_test, language='es'):
+    """Genera curvas ROC para todos los modelos"""
+    fig = go.Figure()
+
+    # Textos traducidos
+    texts = {
+        'es': {
+            'title': 'Curvas ROC - Comparación de Modelos',
+            'xaxis': 'Tasa de Falsos Positivos',
+            'yaxis': 'Tasa de Verdaderos Positivos',
+            'baseline': 'Línea Base'
+        },
+        'en': {
+            'title': 'ROC Curves - Model Comparison',
+            'xaxis': 'False Positive Rate',
+            'yaxis': 'True Positive Rate',
+            'baseline': 'Baseline'
+        }
+    }
+    lang_texts = texts.get(language, texts['es'])
+
+    for name, model in models.items():
+        if hasattr(model, 'predict_proba'):
+            y_prob = model.predict_proba(X_test)[:, 1]
+            fpr, tpr, _ = roc_curve(y_test, y_prob)
+            auc_score = roc_auc_score(y_test, y_prob)
+
+            fig.add_trace(go.Scatter(
+                x=fpr, y=tpr,
+                name=f'{name} (AUC = {auc_score:.3f})',
+                mode='lines'
+            ))
+
+    fig.add_trace(go.Scatter(
+        x=[0, 1], y=[0, 1],
+        mode='lines',
+        name=lang_texts['baseline'],
+        line=dict(dash='dash')
+    ))
+
+    fig.update_layout(
+        title=lang_texts['title'],
+        xaxis_title=lang_texts['xaxis'],
+        yaxis_title=lang_texts['yaxis'],
+        width=800, height=600
+    )
+
+    return fig
+
+# Función McNemar Test
+def mcnemar_test(y_true, pred1, pred2):
+    """Realiza el test de McNemar entre dos modelos"""
+    # Crear tabla de contingencia
+    correct1 = (y_true == pred1)
+    correct2 = (y_true == pred2)
+
+    # Tabla 2x2
+    both_correct = np.sum(correct1 & correct2)
+    model1_correct_model2_wrong = np.sum(correct1 & ~correct2)
+    model1_wrong_model2_correct = np.sum(~correct1 & correct2)
+    both_wrong = np.sum(~correct1 & ~correct2)
+
+    # Test de McNemar
+    if model1_correct_model2_wrong + model1_wrong_model2_correct > 0:
+        statistic = (abs(model1_correct_model2_wrong - model1_wrong_model2_correct) - 1)**2 / (model1_correct_model2_wrong + model1_wrong_model2_correct)
+        p_value = 1 - stats.chi2.cdf(statistic, 1)
+        return statistic, p_value
+    else:
+        return 0, 1
+
+# Función para generar PDF
+def generate_pdf_report(results, best_model_name, eda_stats, corr_matrix, language='es'):
+    """Genera reporte en PDF"""
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4)
+    styles = getSampleStyleSheet()
+    story = []
+
+    # Textos traducidos
+    report_texts = {
+        'es': {
+            'title': "Reporte de Diagnóstico de Diabetes",
+            'summary': "Resumen Ejecutivo",
+            'summary_text': """
+            Este reporte presenta los resultados del análisis de machine learning para el diagnóstico de diabetes.
+            Se evaluaron 7 algoritmos diferentes y el mejor modelo fue: <b>{}</b> con un AUC de
+            {:.3f} y un coeficiente de Matthews de {:.3f}.
+            """,
+            'results': "Resultados de los Modelos",
+            'stats': "Estadísticas Descriptivas del Dataset",
+            'stats_text': "El dataset contiene {} características con las siguientes estadísticas principales:",
+            'table_headers': ['Modelo', 'Accuracy', 'Precision', 'Recall', 'F1-Score', 'AUC', 'MCC']
+        },
+        'en': {
+            'title': "Diabetes Diagnosis Report",
+            'summary': "Executive Summary",
+            'summary_text': """
+            This report presents the results of the machine learning analysis for diabetes diagnosis.
+            7 different algorithms were evaluated and the best model was: <b>{}</b> with an AUC of
+            {:.3f} and a Matthews coefficient of {:.3f}.
+            """,
+            'results': "Model Results",
+            'stats': "Dataset Descriptive Statistics",
+            'stats_text': "The dataset contains {} features with the following main statistics:",
+            'table_headers': ['Model', 'Accuracy', 'Precision', 'Recall', 'F1-Score', 'AUC', 'MCC']
+        }
+    }
+    texts = report_texts.get(language, report_texts['es'])
+
+    # Título
+    title_style = ParagraphStyle(
+        'CustomTitle',
+        parent=styles['Heading1'],
+        fontSize=24,
+        spaceAfter=30,
+        alignment=1,  # Center
+        textColor=colors.darkblue
+    )
+
+    story.append(Paragraph(texts['title'], title_style))
+    story.append(Spacer(1, 12))
+
+    # Resumen ejecutivo
+    story.append(Paragraph(texts['summary'], styles['Heading2']))
+    summary = texts['summary_text'].format(
+        best_model_name,
+        results[best_model_name]['auc'],
+        results[best_model_name]['mcc']
+    )
+    story.append(Paragraph(summary, styles['Normal']))
+    story.append(Spacer(1, 12))
+
+    # Tabla de resultados
+    story.append(Paragraph(texts['results'], styles['Heading2']))
+
+    # Preparar datos para la tabla
+    table_data = [texts['table_headers']]
+    for model_name, metrics in results.items():
+        row = [
+            metrics.get('display_name', model_name),
+            f"{metrics['accuracy']:.3f}",
+            f"{metrics['precision']:.3f}",
+            f"{metrics['recall']:.3f}",
+            f"{metrics['f1']:.3f}",
+            f"{metrics['auc']:.3f}",
+            f"{metrics['mcc']:.3f}"
+        ]
+        table_data.append(row)
+
+    table = Table(table_data)
+    table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ('FONTSIZE', (0, 0), (-1, 0), 10),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+        ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
+        ('GRID', (0, 0), (-1, -1), 1, colors.black)
+    ]))
+
+    story.append(table)
+    story.append(Spacer(1, 12))
+
+    # Estadísticas descriptivas
+    story.append(Paragraph(texts['stats'], styles['Heading2']))
+    desc_text = texts['stats_text'].format(eda_stats.shape[1])
+    story.append(Paragraph(desc_text, styles['Normal']))
+
+    doc.build(story)
+    buffer.seek(0)
+    return buffer
+
+# Aplicación principal
+def main():
+    # Selector de idioma en el sidebar
+    language = st.sidebar.selectbox(
+        translations['es']['language_select'],
+        options=['es', 'en'],
+        format_func=lambda x: "Español" if x == 'es' else "English"
+    )
+    
+    # Obtener textos traducidos
+    texts = translations.get(language, translations['es'])
+    
+    st.title(texts['page_title'])
+    st.markdown(f"*{texts['page_subtitle']}*")
+
+    # Sidebar
+    st.sidebar.title(texts['sidebar_title'])
+
+    # Cargar datos
+    with st.spinner(texts['load_data']):
+        df = load_diabetes_data(language=language)
+
+    st.sidebar.success(texts['data_loaded'].format(df.shape[0], df.shape[1]-1))
+
+    # Configuración del modelo
+    test_size = st.sidebar.slider(texts['test_size'], 0.1, 0.4, 0.2)
+    random_state = st.sidebar.number_input(texts['random_state'], value=42)
+
+    # Pestañas principales
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(texts['tabs'])
+
+    # Preparar datos
+    outcome_col = 'Resultado' if language == 'es' else 'Outcome'
+    X = df.drop(outcome_col, axis=1)
+    y = df[outcome_col]
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=test_size,
+                                                        random_state=random_state, stratify=y)
+
+    # Escalar datos
+    scaler = StandardScaler()
+    X_train_scaled = scaler.fit_transform(X_train)
+    X_test_scaled = scaler.transform(X_test)
+
+    with tab1:
+        eda_stats, corr_matrix = perform_eda(df, language=language)
+
+    with tab2:
+        tab2_texts = {
+            'es': {
+                'title': "🤖 Entrenamiento de Modelos de Machine Learning",
+                'button': "🚀 Entrenar Todos los Modelos",
+                'spinner': "Entrenando 7 algoritmos de ML...",
+                'success': "✅ ¡Todos los modelos entrenados exitosamente!"
+            },
+            'en': {
+                'title': "🤖 Machine Learning Model Training",
+                'button': "🚀 Train All Models",
+                'spinner': "Training 7 ML algorithms...",
+                'success': "✅ All models trained successfully!"
+            }
+        }
+        tab2_text = tab2_texts.get(language, tab2_texts['es'])
+        
+        st.header(tab2_text['title'])
+
+        if st.button(tab2_text['button'], type="primary"):
+            with st.spinner(tab2_text['spinner']):
+                results, best_models = train_models(X_train_scaled, X_test_scaled, y_train, y_test, language=language)
+
+            st.session_state['results'] = results
+            st.session_state['best_models'] = best_models
+            st.session_state['X_test_scaled'] = X_test_scaled
+            st.session_state['y_test'] = y_test
+            st.session_state['eda_stats'] = eda_stats
+            st.session_state['corr_matrix'] = corr_matrix
+            st.session_state['language'] = language
+
+            st.success(tab2_text['success'])
+
+    with tab3:
+        if 'results' in st.session_state:
+            tab3_texts = {
+                'es': {
+                    'title': "📈 Resultados y Comparación de Modelos",
+                    'best_model': "🏆 **Mejor Modelo:** {}",
+                    'compare': "📊 Comparación de Todos los Modelos",
+                    'auc_plot': "Comparación AUC por Modelo",
+                    'mcc_plot': "Coeficiente de Matthews por Modelo",
+                    'conf_matrix': "🎯 Matriz de Confusión - {}",
+                    'roc_curves': "📈 Curvas ROC - Todos los Modelos",
+                    'params_title': "⚙️ Hiperparámetros Óptimos - {}",
+                    'default_params': "Este modelo usa parámetros por defecto.",
+                    'metrics': ['Accuracy', 'Precision', 'Recall', 'F1-Score', 'AUC', 'MCC']
+                },
+                'en': {
+                    'title': "📈 Results and Model Comparison",
+                    'best_model': "🏆 **Best Model:** {}",
+                    'compare': "📊 All Models Comparison",
+                    'auc_plot': "AUC Comparison by Model",
+                    'mcc_plot': "Matthews Coefficient by Model",
+                    'conf_matrix': "🎯 Confusion Matrix - {}",
+                    'roc_curves': "📈 ROC Curves - All Models",
+                    'params_title': "⚙️ Optimal Hyperparameters - {}",
+                    'default_params': "This model uses default parameters.",
+                    'metrics': ['Accuracy', 'Precision', 'Recall', 'F1-Score', 'AUC', 'MCC']
+                }
+            }
+            tab3_text = tab3_texts.get(language, tab3_texts['es'])
+            
+            st.header(tab3_text['title'])
+
+            results = st.session_state['results']
+            best_models = st.session_state['best_models']
+            current_language = st.session_state.get('language', 'es')
+
+            # Encontrar el mejor modelo
+            best_model_name = max(results, key=lambda x: results[x]['auc'])
+
+            # Mostrar mejor modelo
+            st.success(tab3_text['best_model'].format(results[best_model_name]['display_name']))
+            best_metrics = results[best_model_name]
+
+            col1, col2, col3, col4 = st.columns(4)
+            with col1:
+                st.metric(tab3_text['metrics'][0], f"{best_metrics['accuracy']:.3f}")
+            with col2:
+                st.metric(tab3_text['metrics'][4], f"{best_metrics['auc']:.3f}")  # AUC está en posición 4
+            with col3:
+                st.metric(tab3_text['metrics'][3], f"{best_metrics['f1']:.3f}")   # F1-Score está en posición 3
+            with col4:
+                st.metric(tab3_text['metrics'][5], f"{best_metrics['mcc']:.3f}")  # MCC está en posición 5
+
+            # Tabla comparativa
+            st.subheader(tab3_text['compare'])
+            comparison_df = pd.DataFrame(results).T
+            # Seleccionamos solo las columnas que vamos a mostrar
+            comparison_df = comparison_df[['accuracy', 'precision', 'recall', 'f1', 'auc', 'mcc', 'cv_mean', 'cv_std']]
+            # Asegurarnos de que los nombres de las columnas coincidan con el número de columnas
+            comparison_df.columns = tab3_text['metrics'] + ['CV Mean', 'CV Std']
+            st.dataframe(comparison_df.round(3))
+
+            # Visualizaciones
+            col1, col2 = st.columns(2)
+
+            with col1:
+                # Gráfico de barras de AUC
+                fig_auc = px.bar(
+                    x=[results[model]['display_name'] for model in results.keys()],
+                    y=[results[model]['auc'] for model in results.keys()],
+                    title=tab3_text['auc_plot'],
+                    labels={'x': 'Modelo', 'y': 'AUC'} if current_language == 'es' else {'x': 'Model', 'y': 'AUC'}
+                )
+                st.plotly_chart(fig_auc, use_container_width=True)
+
+            with col2:
+                # Gráfico de MCC
+                fig_mcc = px.bar(
+                    x=[results[model]['display_name'] for model in results.keys()],
+                    y=[results[model]['mcc'] for model in results.keys()],
+                    title=tab3_text['mcc_plot'],
+                    labels={'x': 'Modelo', 'y': 'MCC'} if current_language == 'es' else {'x': 'Model', 'y': 'MCC'}
+                )
+                st.plotly_chart(fig_mcc, use_container_width=True)
+
+            # Matriz de confusión del mejor modelo
+            st.subheader(tab3_text['conf_matrix'].format(results[best_model_name]['display_name']))
+            y_test = st.session_state['y_test']
+            X_test_scaled = st.session_state['X_test_scaled']
+
+            best_model = best_models[best_model_name]
+            y_pred_best = best_model.predict(X_test_scaled)
+
+            fig_cm = plot_confusion_matrix(y_test, y_pred_best, results[best_model_name]['display_name'], language=current_language)
+            st.plotly_chart(fig_cm, use_container_width=True)
+
+            # Curvas ROC
+            st.subheader(tab3_text['roc_curves'])
+            fig_roc = plot_roc_curve(best_models, X_test_scaled, y_test, language=current_language)
+            st.plotly_chart(fig_roc, use_container_width=True)
+
+            # Hiperparámetros del mejor modelo
+            st.subheader(tab3_text['params_title'].format(results[best_model_name]['display_name']))
+            if best_metrics['best_params']:
+                st.json(best_metrics['best_params'])
+            else:
+                st.info(tab3_text['default_params'])
+
+        else:
+            warning_text = {
+                'es': "⚠️ Primero entrena los modelos en la pestaña 'Modelos ML'",
+                'en': "⚠️ First train the models in the 'ML Models' tab"
+            }
+            st.warning(warning_text.get(language, warning_text['es']))
+
+    with tab4:
+        if 'results' in st.session_state:
+            tab4_texts = {
+                'es': {
+                    'title': "🔍 Validación Estadística Robusta",
+                    'mcnemar': "🧪 Test de McNemar (Comparación de Modelos)",
+                    'mcnemar_help': "💡 **Interpretación:** p-valor < 0.05 indica diferencia significativa entre modelos",
+                    'cv': "📊 Validación Cruzada Detallada",
+                    'cv_plot': "Intervalos de Confianza (95%) - Validación Cruzada",
+                    'xaxis': "AUC Score",
+                    'yaxis': "Modelo"
+                },
+                'en': {
+                    'title': "🔍 Robust Statistical Validation",
+                    'mcnemar': "🧪 McNemar Test (Model Comparison)",
+                    'mcnemar_help': "💡 **Interpretation:** p-value < 0.05 indicates significant difference between models",
+                    'cv': "📊 Detailed Cross-Validation",
+                    'cv_plot': "Confidence Intervals (95%) - Cross Validation",
+                    'xaxis': "AUC Score",
+                    'yaxis': "Model"
+                }
+            }
+            tab4_text = tab4_texts.get(language, tab4_texts['es'])
+            
+            st.header(tab4_text['title'])
+
+            results = st.session_state['results']
+            best_models = st.session_state['best_models']
+            y_test = st.session_state['y_test']
+            X_test_scaled = st.session_state['X_test_scaled']
+            current_language = st.session_state.get('language', 'es')
+
+            # Test de McNemar
+            st.subheader(tab4_text['mcnemar'])
+
+            model_names = list(best_models.keys())
+            predictions = {}
+
+            for name, model in best_models.items():
+                predictions[name] = model.predict(X_test_scaled)
+
+            # Matriz de p-valores de McNemar
+            mcnemar_results = np.zeros((len(model_names), len(model_names)))
+
+            for i, model1 in enumerate(model_names):
+                for j, model2 in enumerate(model_names):
+                    if i != j:
+                        statistic, p_value = mcnemar_test(y_test, predictions[model1], predictions[model2])
+                        mcnemar_results[i, j] = p_value
+                    else:
+                        mcnemar_results[i, j] = 1.0
+
+            # Visualizar matriz de p-valores
+            fig_mcnemar = px.imshow(
+                mcnemar_results,
+                x=[results[name]['display_name'] for name in model_names],
+                y=[results[name]['display_name'] for name in model_names],
+                text_auto='.3f',
+                title=tab4_text['mcnemar'],
+                color_continuous_scale='RdYlBu_r'
+            )
+            st.plotly_chart(fig_mcnemar, use_container_width=True)
+
+            st.info(tab4_text['mcnemar_help'])
+
+            # Validación cruzada detallada
+            st.subheader(tab4_text['cv'])
+
+            cv_data = []
+            for name, metrics in results.items():
+                cv_data.append({
+                    'Modelo': metrics.get('display_name', name),
+                    'CV Mean': metrics['cv_mean'],
+                    'CV Std': metrics['cv_std'],
+                    'IC Inferior': metrics['cv_mean'] - 1.96*metrics['cv_std'],
+                    'IC Superior': metrics['cv_mean'] + 1.96*metrics['cv_std']
+                })
+
+            cv_df = pd.DataFrame(cv_data)
+            st.dataframe(cv_df.round(3))
+
+            # Gráfico de intervalos de confianza
+            fig_ci = go.Figure()
+
+            for i, row in cv_df.iterrows():
+                fig_ci.add_trace(go.Scatter(
+                    x=[row['IC Inferior'], row['CV Mean'], row['IC Superior']],
+                    y=[row['Modelo'], row['Modelo'], row['Modelo']],
+                    mode='markers+lines',
+                    name=row['Modelo'],
+                    marker=dict(size=[8, 12, 8]),
+                    line=dict(width=2)
+                ))
+
+            fig_ci.update_layout(
+                title=tab4_text['cv_plot'],
+                xaxis_title=tab4_text['xaxis'],
+                yaxis_title=tab4_text['yaxis'],
+                showlegend=False
+            )
+
+            st.plotly_chart(fig_ci, use_container_width=True)
+
+        else:
+            warning_text = {
+                'es': "⚠️ Primero entrena los modelos en la pestaña 'Modelos ML'",
+                'en': "⚠️ First train the models in the 'ML Models' tab"
+            }
+            st.warning(warning_text.get(language, warning_text['es']))
+
+    with tab5:
+        if 'results' in st.session_state:
+            tab5_texts = {
+                'es': {
+                    'title': "📄 Generación de Reporte PDF",
+                    'button': "📥 Generar Reporte PDF",
+                    'spinner': "Generando reporte PDF...",
+                    'success': "✅ ¡Reporte PDF generado exitosamente!",
+                    'download': "⬇️ Descargar Reporte PDF",
+                    'filename': "reporte_diabetes_ml.pdf",
+                    'summary': "📋 Resumen de Resultados",
+                    'metrics': ['Mejor Modelo', 'Accuracy', 'AUC', 'F1-Score', 'MCC', 'Precisión', 'Recall']
+                },
+                'en': {
+                    'title': "📄 PDF Report Generation",
+                    'button': "📥 Generate PDF Report",
+                    'spinner': "Generating PDF report...",
+                    'success': "✅ PDF report generated successfully!",
+                    'download': "⬇️ Download PDF Report",
+                    'filename': "diabetes_ml_report.pdf",
+                    'summary': "📋 Results Summary",
+                    'metrics': ['Best Model', 'Accuracy', 'AUC', 'F1-Score', 'MCC', 'Precision', 'Recall']
+                }
+            }
+            tab5_text = tab5_texts.get(language, tab5_texts['es'])
+            
+            st.header(tab5_text['title'])
+
+            results = st.session_state['results']
+            eda_stats = st.session_state['eda_stats']
+            corr_matrix = st.session_state['corr_matrix']
+            current_language = st.session_state.get('language', 'es')
+
+            best_model_name = max(results, key=lambda x: results[x]['auc'])
+
+            if st.button(tab5_text['button'], type="primary"):
+                with st.spinner(tab5_text['spinner']):
+                    pdf_buffer = generate_pdf_report(results, results[best_model_name]['display_name'], 
+                                                  eda_stats, corr_matrix, language=current_language)
+
+                st.success(tab5_text['success'])
+
+                # Botón de descarga
+                st.download_button(
+                    label=tab5_text['download'],
+                    data=pdf_buffer.getvalue(),
+                    file_name=tab5_text['filename'],
+                    mime="application/pdf"
+                )
+
+            # Resumen de resultados
+            st.subheader(tab5_text['summary'])
+
+            summary_data = {
+                'Métrica': tab5_text['metrics'],
+                'Valor': [
+                    results[best_model_name]['display_name'],
+                    f"{results[best_model_name]['accuracy']:.3f}",
+                    f"{results[best_model_name]['auc']:.3f}",
+                    f"{results[best_model_name]['f1']:.3f}",
+                    f"{results[best_model_name]['mcc']:.3f}",
+                    f"{results[best_model_name]['precision']:.3f}",
+                    f"{results[best_model_name]['recall']:.3f}"
+                ]
+            }
+
+            summary_df = pd.DataFrame(summary_data)
+            st.dataframe(summary_df, use_container_width=True)
+
+        else:
+            warning_text = {
+                'es': "⚠️ Primero entrena los modelos en la pestaña 'Modelos ML'",
+                'en': "⚠️ First train the models in the 'ML Models' tab"
+            }
+            st.warning(warning_text.get(language, warning_text['es']))
+
+    # Footer
+    footer_texts = {
+        'es': {
+            'line1': "*🩺 Diagnóstico de Diabetes en Mujeres Mayores a 21 años*",
+            'line2': "Desarrollado con Streamlit, scikit-learn y Plotly"
+        },
+        'en': {
+            'line1': "*🩺 Diagnosis of Diabetes in Women Over 21 Years of Age*",
+            'line2': "Developed with Streamlit, scikit-learn and Plotly"
+        }
+    }
+    footer_text = footer_texts.get(language, footer_texts['es'])
+    
+    st.markdown("---")
+    st.markdown(f"""
+    <div style='text-align: center; color: #666;'>
+        <p>{footer_text['line1']}</p>
+        <p>{footer_text['line2']}</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+if __name__ == "__main__":
+    main()
+
+# ==============================================================================
+# PASO 2: Ejecutar la aplicación Streamlit y exponerla con localtunnel
+# ==============================================================================
+# Instalar dependencias
+!npm install localtunnel
+!pip install streamlit pandas numpy matplotlib seaborn plotly scikit-learn scipy reportlab
+
+# Ejecutar en Colab
+!streamlit run diabetes_ml_app.py & npx localtunnel --port 8501
